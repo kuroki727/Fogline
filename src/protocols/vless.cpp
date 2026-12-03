@@ -125,13 +125,8 @@ std::expected<Profile, QString> parseVless(const QString &input)
     } else {
         return std::unexpected(QStringLiteral("Unsupported transport. Use TCP, WebSocket, HTTPUpgrade or gRPC."));
     }
-    if (!params.isEmpty()) {
-        static const QRegularExpression knownIdentifier("^[A-Za-z][A-Za-z0-9_]{0,31}$");
-        const auto key = params.firstKey();
-        if (knownIdentifier.match(key).hasMatch() && !uuidPattern.match(key).hasMatch())
-            return std::unexpected(QStringLiteral("Unsupported or misplaced parameter: %1.").arg(key));
-        return std::unexpected(QStringLiteral("Unsupported link parameter."));
-    }
+    if (!params.isEmpty())
+        return std::unexpected(QStringLiteral("Unsupported or misplaced VLESS link parameter."));
     auto name = url.fragment(QUrl::FullyDecoded).simplified().left(160);
     return Profile{name.isEmpty() ? host : name, outbound};
 }

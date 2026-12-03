@@ -6,8 +6,9 @@ std::expected<QJsonObject, QString> proxyConfig(const Profile &profile, const QH
 {
     if (!address.isLoopback() || port < 1024 || port > 65535)
         return std::unexpected(QStringLiteral("Use a loopback address and a port from 1024 to 65535."));
-    if (profile.outbound.value("type") != QStringLiteral("vless"))
-        return std::unexpected(QStringLiteral("Select a VLESS profile."));
+    static const QStringList protocols{"vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "socks", "http"};
+    if (!protocols.contains(profile.outbound.value("type").toString()))
+        return std::unexpected(QStringLiteral("Select a supported profile."));
     auto outbound = profile.outbound;
     outbound.insert("tag", "proxy");
     return QJsonObject{

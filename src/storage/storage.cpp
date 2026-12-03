@@ -195,14 +195,15 @@ Store loadStore()
     }
     store.profiles = object.value("profiles").toArray();
     store.selected = object.value("selected").toString();
+    store.subscriptions = object.value("subscriptions").toArray();
     return store;
 }
 
-QString saveProfiles(const QJsonArray &profiles, const QString &selected, bool keyring)
+QString saveProfiles(const QJsonArray &profiles, const QString &selected, const QJsonArray &subscriptions, bool keyring)
 {
     using namespace Qt::StringLiterals;
     const auto data = QJsonDocument(QJsonObject{{"version", 1}, {"selected", selected},
-                                               {"profiles", profiles}}).toJson();
+                                               {"profiles", profiles}, {"subscriptions", subscriptions}}).toJson();
     const auto location = path(QStandardPaths::AppDataLocation, "profiles.json");
     if (data.size() > 8 * 1024 * 1024)
         return u"The profile store exceeds its size limit."_s;

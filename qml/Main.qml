@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs as NativeDialogs
 import Fogline
 import "components"
 
@@ -188,7 +189,7 @@ ApplicationWindow {
 
     OverlayDialog {
         id: importer
-        title: qsTr("Import VLESS profile")
+        title: qsTr("Import profiles")
         property string diagnostic: ""
         onOpened: link.forceActiveFocus()
         onClosed: {
@@ -211,7 +212,7 @@ ApplicationWindow {
             Input {
                 id: link
                 Layout.fillWidth: true
-                placeholderText: "vless://"
+                placeholderText: qsTr("Server URI")
                 echoMode: TextInput.Password
                 onAccepted: importer.submit()
             }
@@ -222,10 +223,36 @@ ApplicationWindow {
                 color: win.colors.error
             }
             RowLayout {
+                Button {
+                    text: qsTr("From file")
+                    onClicked: {
+                        importer.close()
+                        importFileDialog.open()
+                    }
+                }
+                Button {
+                    text: qsTr("Manual configuration")
+                    onClicked: {
+                        importer.close()
+                        manualProxy.open()
+                    }
+                }
+                Button {
+                    text: qsTr("Subscription URL")
+                    onClicked: {
+                        importer.close()
+                        subscriptionDialog.open()
+                    }
+                }
+            }
+            RowLayout {
                 Layout.fillWidth: true
                 Button {
-                    text: qsTr("Paste")
-                    onClicked: link.text = win.backend.clipboardText()
+                    text: qsTr("From clipboard")
+                    onClicked: {
+                        win.backend.importList(win.backend.clipboardText())
+                        importer.close()
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 Button { text: qsTr("Cancel"); onClicked: importer.close() }
@@ -234,6 +261,143 @@ ApplicationWindow {
                     text: qsTr("Import")
                     enabled: link.length > 0 && !win.backend.busy
                     onClicked: importer.submit()
+                }
+            }
+        }
+    }
+
+    OverlayDialog {
+        id: manualProxy
+        title: qsTr("Add HTTP or SOCKS5 proxy")
+        property string diagnostic: ""
+        onClosed: {
+            proxyPassword.clear()
+            proxyUser.clear()
+            diagnostic = ""
+        }
+        contentItem: ColumnLayout {
+            spacing: 9
+            Input { id: proxyName; placeholderText: qsTr("Name"); Layout.fillWidth: true }
+            RowLayout {
+                Choice { id: proxyKind; model: ["socks5", "http", "https"] }
+                Input { id: proxyHost; placeholderText: qsTr("Host"); Layout.fillWidth: true }
+                Input {
+                    id: proxyPort
+                    placeholderText: qsTr("Port")
+                    Layout.preferredWidth: 75
+                    validator: IntValidator { bottom: 1; top: 65535 }
+                }
+            }
+            Input { id: proxyUser; placeholderText: qsTr("Username (optional)"); Layout.fillWidth: true }
+            Input {
+                id: proxyPassword
+                placeholderText: qsTr("Password (optional)")
+                echoMode: TextInput.Password
+                Layout.fillWidth: true
+            }
+            Copy { Layout.fillWidth: true; text: manualProxy.diagnostic; visible: text.length > 0; color: win.colors.error }
+            Button {
+                text: qsTr("Add proxy")
+                primary: true
+                enabled: proxyHost.length > 0 && proxyPort.acceptableInput
+                onClicked: {
+                    manualProxy.diagnostic = win.backend.importManual(proxyKind.currentText, proxyHost.text,
+                        Number(proxyPort.text), proxyUser.text, proxyPassword.text, proxyName.text)
+                    if (manualProxy.diagnostic === "")
+                        manualProxy.close()
+                }
+            }
+        }
+    }
+
+    NativeDialogs.FileDialog {
+        id: importFileDialog
+        title: qsTr("Choose a subscription or URI list")
+        onAccepted: win.backend.importFile(selectedFile)
+    }
+
+    OverlayDialog {
+        id: subscriptionDialog
+        title: qsTr("Add subscription")
+        onClosed: {
+            subscriptionName.clear()
+            subscriptionUrl.clear()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Input { id: subscriptionName; Layout.fillWidth: true; placeholderText: qsTr("Name") }
+            Input {
+                id: subscriptionUrl
+                Layout.fillWidth: true
+                placeholderText: qsTr("HTTP or HTTPS URL")
+                echoMode: TextInput.Password
+            }
+            RowLayout {
+                Button { text: qsTr("Paste URL"); onClicked: subscriptionUrl.text = win.backend.clipboardText() }
+                Button {
+                    text: qsTr("Add")
+                    primary: true
+                    enabled: subscriptionName.length > 0 && subscriptionUrl.length > 0
+                    onClicked: {
+                        win.backend.addSubscription(subscriptionName.text, subscriptionUrl.text)
+                        subscriptionDialog.close()
+                    }
+                }
+            }
+        }
+    }
+
+    OverlayDialog {
+        id: editSubscription
+        title: qsTr("Edit subscription")
+        property string subscriptionId
+        onClosed: replacementUrl.clear()
+        function edit(item) {
+            subscriptionId = item.id
+            editName.text = item.name
+            interval.text = String(item.minutes)
+            open()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Input { id: editName; Layout.fillWidth: true; placeholderText: qsTr("Name") }
+            Input {
+                id: replacementUrl
+                Layout.fillWidth: true
+                placeholderText: qsTr("Replacement URL (optional)")
+                echoMode: TextInput.Password
+            }
+            Copy { Layout.fillWidth: true; text: qsTr("Auto-update interval in minutes. Enter 0 to disable or 15–10080.") }
+            Input {
+                id: interval
+                Layout.fillWidth: true
+                validator: IntValidator { bottom: 0; top: 10080 }
+            }
+            Button {
+                text: qsTr("Save")
+                primary: true
+                enabled: editName.text.trim().length > 0 && interval.acceptableInput
+                    && (Number(interval.text) === 0 || Number(interval.text) >= 15)
+                onClicked: {
+                    win.backend.changeSubscription(editSubscription.subscriptionId, editName.text, Number(interval.text), replacementUrl.text)
+                    editSubscription.close()
+                }
+            }
+        }
+    }
+
+    OverlayDialog {
+        id: deleteSubscription
+        title: qsTr("Delete subscription and its servers?")
+        property string subscriptionId
+        contentItem: RowLayout {
+            Button { text: qsTr("Cancel"); onClicked: deleteSubscription.close() }
+            Button {
+                text: qsTr("Delete")
+                primary: true
+                onClicked: {
+                    win.backend.removeSubscription(deleteSubscription.subscriptionId)
+                    deleteSubscription.close()
                 }
             }
         }
@@ -277,7 +441,7 @@ ApplicationWindow {
                 }
 
                 Repeater {
-                    model: [qsTr("Overview"), qsTr("Servers"), qsTr("Logs"), qsTr("Settings")]
+                    model: [qsTr("Overview"), qsTr("Servers"), qsTr("Logs"), qsTr("Settings"), qsTr("Subscriptions")]
                     delegate: ItemDelegate {
                         id: nav
                         required property int index
@@ -336,7 +500,7 @@ ApplicationWindow {
 
             Copy {
                 Layout.fillWidth: true
-                text: [qsTr("Overview"), qsTr("Servers"), qsTr("Logs"), qsTr("Settings")][win.page]
+                text: [qsTr("Overview"), qsTr("Servers"), qsTr("Logs"), qsTr("Settings"), qsTr("Subscriptions")][win.page]
                 font.bold: true
                 font.pixelSize: 31
             }
@@ -349,7 +513,7 @@ ApplicationWindow {
             Loader {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                sourceComponent: [overview, servers, logs, settings][win.page]
+                sourceComponent: [overview, servers, logs, settings, subscriptionsPage][win.page]
                 onLoaded: if (win.animated) pageIn.restart()
                 NumberAnimation on opacity {
                     id: pageIn
@@ -450,7 +614,9 @@ ApplicationWindow {
             readonly property var results: {
                 const query = search.text.trim().toLowerCase()
                 return win.backend.profiles.filter(item =>
-                    (item.name + " " + item.server + " " + item.protocol).toLowerCase().includes(query))
+                    (item.name + " " + item.server + " " + item.protocol + " " + item.group).toLowerCase().includes(query)
+                    && (groups.currentIndex === 0 || item.subscription === groups.currentValue)
+                    && (!favoritesOnly.checked || item.favorite))
                     .sort((a, b) => a.name.localeCompare(b.name))
             }
             RowLayout {
@@ -461,11 +627,22 @@ ApplicationWindow {
                     placeholderText: qsTr("Search servers")
                 }
                 Button {
-                    text: qsTr("Import VLESS")
+                    text: qsTr("Import")
                     primary: true
                     enabled: !win.backend.active && !win.backend.busy
                     onClicked: importer.open()
                 }
+            }
+            RowLayout {
+                Choice {
+                    id: groups
+                    Layout.fillWidth: true
+                    textRole: "name"
+                    valueRole: "id"
+                    model: [{id: "", name: qsTr("All groups")}].concat(win.backend.subscriptions)
+                    onModelChanged: currentIndex = 0
+                }
+                Toggle { id: favoritesOnly; text: qsTr("Favorites") }
             }
             ListView {
                 id: serverList
@@ -497,11 +674,18 @@ ApplicationWindow {
                             }
                             Copy {
                                 Layout.fillWidth: true
-                                text: server.modelData.protocol + "  ·  " + server.modelData.server + ":" + server.modelData.port
+                                text: server.modelData.protocol + "  ·  " + (server.modelData.group || qsTr("Manual"))
+                                      + "  ·  " + server.modelData.server + ":" + server.modelData.port
                                 color: win.colors.textSecondary
                                 wrapMode: Text.NoWrap
                                 elide: Text.ElideRight
                             }
+                        }
+                        Button {
+                            text: server.modelData.favorite ? "★" : "☆"
+                            Accessible.name: server.modelData.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                            enabled: !win.backend.active && !win.backend.busy
+                            onClicked: win.backend.favorite(server.modelData.id)
                         }
                         Button {
                             text: server.chosen ? qsTr("Selected") : qsTr("Select")
@@ -522,7 +706,7 @@ ApplicationWindow {
                 Copy {
                     anchors.centerIn: parent
                     visible: serverList.count === 0 && !win.backend.busy
-                    text: search.text.length > 0 ? qsTr("No matching servers") : qsTr("Import a VLESS link to add your first server")
+                    text: search.text.length > 0 ? qsTr("No matching servers") : qsTr("Import a link or subscription to add your first server")
                     color: win.colors.textMuted
                 }
             }
@@ -546,6 +730,116 @@ ApplicationWindow {
                         win.backend.remove(removeDialog.serverId)
                         removeDialog.close()
                     }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: subscriptionsPage
+        ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Button {
+                    text: qsTr("Add subscription")
+                    primary: true
+                    enabled: !win.backend.busy && !win.backend.active
+                    onClicked: subscriptionDialog.open()
+                }
+                Button {
+                    text: qsTr("Update all")
+                    enabled: win.backend.subscriptions.length > 0 && !win.backend.busy && !win.backend.active
+                    onClicked: win.backend.refreshSubscription("")
+                }
+            }
+            Copy {
+                visible: win.backend.active || win.backend.busy
+                Layout.fillWidth: true
+                color: win.colors.textMuted
+                text: win.backend.active ? qsTr("Disconnect the proxy to manage subscriptions.") : qsTr("Working…")
+            }
+            ListView {
+                id: subscriptionsList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                model: win.backend.subscriptions
+                spacing: 8
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Card {
+                    id: subscriptionCard
+                    required property var modelData
+                    readonly property var usage: modelData.usage || ({})
+                    width: ListView.view.width - 12
+                    height: subscriptionInfo.implicitHeight + 24
+                    ColumnLayout {
+                        id: subscriptionInfo
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 12
+                        Copy {
+                            Layout.fillWidth: true
+                            font.bold: true
+                            text: subscriptionCard.modelData.name
+                        }
+                        Copy {
+                            Layout.fillWidth: true
+                            color: win.colors.textSecondary
+                            text: qsTr("%1 servers · %2").arg(subscriptionCard.modelData.count)
+                                .arg(subscriptionCard.modelData.lastUpdate || qsTr("Never updated"))
+                        }
+                        Copy {
+                            Layout.fillWidth: true
+                            color: win.colors.error
+                            visible: text.length > 0
+                            text: subscriptionCard.modelData.error || ""
+                        }
+                        Copy {
+                            Layout.fillWidth: true
+                            visible: subscriptionCard.usage.upload !== undefined || subscriptionCard.usage.download !== undefined
+                                || subscriptionCard.usage.total !== undefined || subscriptionCard.usage.expire !== undefined
+                            text: [
+                                subscriptionCard.usage.download !== undefined ? qsTr("Download: %1 B").arg(subscriptionCard.usage.download) : "",
+                                subscriptionCard.usage.upload !== undefined ? qsTr("Upload: %1 B").arg(subscriptionCard.usage.upload) : "",
+                                subscriptionCard.usage.total !== undefined ? qsTr("Limit: %1 B").arg(subscriptionCard.usage.total) : "",
+                                subscriptionCard.usage.expire !== undefined && Number(subscriptionCard.usage.expire) > 0
+                                    && Number(subscriptionCard.usage.expire) <= 8640000000000
+                                    ? qsTr("Expires: %1").arg(new Date(Number(subscriptionCard.usage.expire) * 1000).toLocaleDateString()) : ""
+                            ].filter(value => value.length > 0).join(" · ")
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            visible: Number(subscriptionCard.usage.total) > 0
+                                && subscriptionCard.usage.upload !== undefined && subscriptionCard.usage.download !== undefined
+                            value: visible ? Math.min(1, (Number(subscriptionCard.usage.upload)
+                                + Number(subscriptionCard.usage.download)) / Number(subscriptionCard.usage.total)) : 0
+                        }
+                        Copy {
+                            Layout.fillWidth: true
+                            color: win.colors.textMuted
+                            text: subscriptionCard.modelData.minutes > 0 ? qsTr("Auto-update every %1 min").arg(subscriptionCard.modelData.minutes)
+                                : qsTr("Auto-update off")
+                        }
+                        RowLayout {
+                            enabled: !win.backend.busy && !win.backend.active
+                            Button { text: qsTr("Update"); onClicked: win.backend.refreshSubscription(subscriptionCard.modelData.id) }
+                            Button { text: qsTr("Edit"); onClicked: editSubscription.edit(subscriptionCard.modelData) }
+                            Button {
+                                text: qsTr("Delete")
+                                onClicked: {
+                                    deleteSubscription.subscriptionId = subscriptionCard.modelData.id
+                                    deleteSubscription.open()
+                                }
+                            }
+                        }
+                    }
+                }
+                Copy {
+                    anchors.centerIn: parent
+                    visible: subscriptionsList.count === 0
+                    text: qsTr("Add a subscription to keep its server list up to date.")
+                    color: win.colors.textMuted
                 }
             }
         }

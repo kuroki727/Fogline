@@ -16,6 +16,7 @@ struct Settings {
 struct Store {
     Settings settings;
     QJsonArray profiles;
+    QJsonArray subscriptions;
     QString selected;
     QString error;
     bool keyring = false;
@@ -23,6 +24,6 @@ struct Store {
 
 QString runtimeDirectory();
 Store loadStore();
-QString saveProfiles(const QJsonArray &profiles, const QString &selected, bool keyring);
+QString saveProfiles(const QJsonArray &profiles, const QString &selected, const QJsonArray &subscriptions, bool keyring);
 QString saveSettings(const Settings &settings);
 }

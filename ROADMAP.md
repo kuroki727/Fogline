@@ -7,7 +7,7 @@
 ## v0.2.0-dev — Networking & Interface
 
 - Stage A — тесты Proxy на настоящем ядре. Запустить `core_manager_tests` с доступом к loopback, проверить окно в пользовательской Wayland-сессии.
-- Stage B — SubscriptionManager, обновление с сохранением избранного и выбора, расширение протоколов, универсальный импорт, страницы Servers / Subscriptions.
+- Stage B — добавлены SubscriptionManager, сохранение избранного и выбора, дополнительные URI, универсальный импорт и Subscriptions. Тест HTTP-загрузки ожидает доступ к loopback TCP. Список поддерживаемых форматов и ограничений см. в README.
 - Stage C — задержка, статистика и график на основании API установленного ядра, Overview, боковая панель, Settings, иконки и диагностика.
 - Stage D — маршрутизация, TUN/Mixed, привилегированный helper с Polkit и проверка восстановления сети в изоляции.
 - Stage E — Connections, StatusNotifierItem, автозапуск, desktop entry и пользовательская установка.

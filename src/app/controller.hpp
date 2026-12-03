@@ -2,6 +2,7 @@
 
 #include "appearance/theme.hpp"
 #include "network/core_manager.hpp"
+#include "subscriptions/manager.hpp"
 #include <QVariantList>
 
 namespace fogline {
@@ -17,6 +18,7 @@ class Controller : public QObject {
     Q_PROPERTY(bool stopping READ stopping NOTIFY connectionChanged FINAL)
     Q_PROPERTY(int latency READ latency NOTIFY connectionChanged FINAL)
     Q_PROPERTY(QString elapsed READ elapsed NOTIFY elapsedChanged FINAL)
+    Q_PROPERTY(QVariantList subscriptions READ subscriptions NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QString selected READ selected NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY profilesChanged FINAL)
@@ -35,6 +37,7 @@ public:
     int latency() const { return core_.latency(); }
     QString elapsed() const;
     QVariantList profiles() const;
+    QVariantList subscriptions() const;
     QString selected() const { return store_.selected; }
     QString selectedName() const;
     QVariantMap settings() const;
@@ -42,6 +45,15 @@ public:
     QString error() const { return error_; }
     bool busy() const { return busy_; }
     Q_INVOKABLE void toggle();
+    Q_INVOKABLE void importFile(const QUrl &file);
+    Q_INVOKABLE void importList(const QString &text);
+    Q_INVOKABLE void addSubscription(const QString &name, const QString &url);
+    Q_INVOKABLE void changeSubscription(const QString &id, const QString &name, int minutes, const QString &url);
+    Q_INVOKABLE void removeSubscription(const QString &id);
+    Q_INVOKABLE void refreshSubscription(const QString &id = {});
+    Q_INVOKABLE void favorite(const QString &id);
+    Q_INVOKABLE QString importManual(const QString &scheme, const QString &host, int port,
+                                     const QString &user, const QString &password, const QString &name);
     Q_INVOKABLE QString importLink(const QString &link);
     Q_INVOKABLE QString clipboardText() const;
     Q_INVOKABLE void select(const QString &id);
@@ -64,11 +76,20 @@ signals:
 private:
     QJsonObject selectedProfile() const;
     void writeProfiles(QJsonArray profiles, QString selected);
+    void writeCatalog(QJsonArray profiles, QString selected, QJsonArray subscriptions);
+    void importProfiles(SubscriptionResult result);
+    void applyDownload(const SubscriptionResult &result);
+    void refreshNext();
+    bool canEdit() const;
     void setBusy(bool busy);
     void setError(const QString &message);
     void log(const QString &level, const QString &message);
     ThemeManager &theme_;
     CoreManager core_;
+    SubscriptionManager subscriptions_;
+    QTimer autoUpdate_;
+    QStringList refreshQueue_;
+    QString downloading_;
     Store store_;
     QTimer clock_;
     QElapsedTimer connectedFor_;
