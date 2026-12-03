@@ -1,0 +1,8 @@
+/build*/
+/CMakeUserPresets.json
+/.qt/
+/.qmlls.ini
+*.user
+/core
+profiles.json
+settings.toml

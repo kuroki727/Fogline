@@ -1,0 +1,22 @@
+#include "core/config.hpp"
+#include <QJsonArray>
+
+namespace fogline {
+std::expected<QJsonObject, QString> proxyConfig(const Profile &profile, const QHostAddress &address, int port)
+{
+    if (!address.isLoopback() || port < 1024 || port > 65535)
+        return std::unexpected(QStringLiteral("Use a loopback address and a port from 1024 to 65535."));
+    if (profile.outbound.value("type") != QStringLiteral("vless"))
+        return std::unexpected(QStringLiteral("Select a VLESS profile."));
+    auto outbound = profile.outbound;
+    outbound.insert("tag", "proxy");
+    return QJsonObject{
+        {"log", QJsonObject{{"level", "info"}, {"timestamp", false}}},
+        {"dns", QJsonObject{{"servers", QJsonArray{QJsonObject{{"type", "local"}, {"tag", "system"}}}}}},
+        {"inbounds", QJsonArray{QJsonObject{{"type", "mixed"}, {"tag", "local-proxy"},
+                                           {"listen", address.toString()}, {"listen_port", port}}}},
+        {"outbounds", QJsonArray{outbound}},
+        {"route", QJsonObject{{"final", "proxy"}, {"default_domain_resolver", "system"}}}
+    };
+}
+}
