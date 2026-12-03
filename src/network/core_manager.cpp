@@ -33,12 +33,13 @@ CoreManager::CoreManager(QObject *parent) : QObject(parent)
     connect(&process_, &QProcess::readyRead, this, &CoreManager::readOutput);
     connect(&process_, &QProcess::finished, this, &CoreManager::finished);
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            if (state_ == State::Disconnecting)
-                setState(State::Disconnected);
-            else
-                fail(tr("Could not execute sing-box. Check the executable path and permissions."));
-            file_.reset();
+        if (error != QProcess::FailedToStart)
+            return;
+        if (state_ == State::Disconnecting) {
+            terminate();
+            setState(State::Disconnected);
+        } else {
+            fail(tr("Could not execute sing-box. Check the executable path and permissions."));
         }
     });
 }
@@ -109,7 +110,7 @@ void CoreManager::prepare()
             return;
         }
         file_ = std::move(file);
-        launch(Stage::Check, {"check", "-c", file_->fileName()});
+        launch(Stage::Check, {"check", "--disable-color", "-c", file_->fileName()});
     });
     watcher->setFuture(QtConcurrent::run([data = QJsonDocument(*config).toJson()] {
         const auto runtime = runtimeDirectory();
@@ -144,7 +145,9 @@ void CoreManager::readOutput()
         if (end < 0)
             break;
         const auto line = output_.first(end);
-        const bool ready = line.contains("sing-box started") && line.contains("INFO");
+        static const QRegularExpression readyPattern(
+            R"(^INFO(?:\[[0-9]+\])?\s+sing-box started \([0-9.]+s\)$)");
+        const bool ready = readyPattern.match(QString::fromUtf8(line.trimmed())).hasMatch();
         const bool fatal = line.trimmed().startsWith("FATAL");
         const bool error = line.trimmed().startsWith("ERROR");
         const bool warning = line.trimmed().startsWith("WARN");
@@ -194,11 +197,14 @@ void CoreManager::finished(int exitCode, QProcess::ExitStatus exitStatus)
         QTcpServer listener;
         if (!listener.listen(QHostAddress(settings_.bind), quint16(settings_.port))) {
             file_.reset();
-            fail(tr("Could not bind the local proxy port."));
+            if (listener.serverError() == QAbstractSocket::AddressInUseError)
+                fail(tr("The local proxy port is in use. Change the port in Settings."));
+            else
+                fail(tr("Could not open the local proxy listener (socket error %1).").arg(int(listener.serverError())));
             return;
         }
         listener.close();
-        launch(Stage::Run, {"run", "-c", file_->fileName()});
+        launch(Stage::Run, {"run", "--disable-color", "-c", file_->fileName()});
         return;
     }
     file_.reset();

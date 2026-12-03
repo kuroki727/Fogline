@@ -78,13 +78,32 @@ private slots:
         QCOMPARE(outbounds.first().toObject().value("type").toString(), "vless");
     }
 
+    void checksConfigWithInstalledCore_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::newRow("tcp") << QString{};
+        QTest::newRow("tls-ws") << QStringLiteral("?security=tls&type=ws&path=%2Fvless");
+        QTest::newRow("tls-grpc") << QStringLiteral("?security=tls&type=grpc&serviceName=test");
+        QTest::newRow("tls-httpupgrade") << QStringLiteral("?security=tls&type=httpupgrade&path=%2Fupgrade");
+        QTest::newRow("reality") << QStringLiteral("?security=reality&sni=example.org&flow=xtls-rprx-vision"
+                                                  "&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE&sid=abcd");
+    }
+
     void checksConfigWithInstalledCore()
     {
+        QFETCH(QString, query);
         const auto executable = QStandardPaths::findExecutable("sing-box");
         if (executable.isEmpty())
             QSKIP("Install sing-box 1.12+ on PATH to validate the generated JSON with the real core.");
-        const auto profile = parseVless("vless://12345678-1234-1234-1234-123456789abc@example.org:443"
-                                       "?security=tls&type=ws&path=%2Fvless");
+        if (query.startsWith("?security=reality")) {
+            QProcess version;
+            version.start(executable, {"version"});
+            QVERIFY(version.waitForFinished(3000));
+            QCOMPARE(version.exitCode(), 0);
+            if (!version.readAllStandardOutput().contains("with_utls"))
+                QSKIP("This sing-box build does not include uTLS support for Reality.");
+        }
+        const auto profile = parseVless("vless://12345678-1234-1234-1234-123456789abc@example.org:443" + query);
         QVERIFY(profile.has_value());
         const auto config = proxyConfig(*profile, QHostAddress::LocalHost, 2080);
         QVERIFY(config.has_value());
