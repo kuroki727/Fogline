@@ -137,6 +137,8 @@ bool readSettings(const QByteArray &data, Settings &settings)
         settings.animations = value == "true";
     }
     return string("binary", settings.binary) && string("bind", settings.bind)
+        && string("xray_binary", settings.xrayBinary) && string("core", settings.coreChoice)
+        && QStringList{"auto", "sing-box", "xray"}.contains(settings.coreChoice)
         && string("probe", settings.probe) && string("theme", settings.theme) && values.isEmpty();
 }
 }
@@ -222,6 +224,7 @@ QString saveProfiles(const QJsonArray &profiles, const QString &selected, const 
 QString saveSettings(const Settings &settings)
 {
     const auto data = "version = 1\nbinary = " + quote(settings.binary) + "\nbind = " + quote(settings.bind)
+        + "\nxray_binary = " + quote(settings.xrayBinary) + "\ncore = " + quote(settings.coreChoice)
         + "\nport = " + QByteArray::number(settings.port) + "\nprobe = " + quote(settings.probe)
         + "\ntheme = " + quote(settings.theme) + "\nanimations = " + (settings.animations ? "true\n" : "false\n");
     return writePrivate(path(QStandardPaths::AppConfigLocation, "settings.toml"), data);

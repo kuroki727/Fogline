@@ -1,0 +1,38 @@
+{
+  "remarks": "Synthetic balanced XHTTP",
+  "log": {"loglevel": "warning"},
+  "dns": {"servers": ["https://dns.example.test/dns-query"], "queryStrategy": "UseIPv4"},
+  "inbounds": [
+    {"tag": "local-socks", "listen": "127.0.0.1", "port": 22080, "protocol": "socks", "settings": {"auth": "noauth", "udp": true}},
+    {"tag": "local-http", "listen": "127.0.0.1", "port": 22081, "protocol": "http"}
+  ],
+  "outbounds": [
+    {
+      "tag": "edge-a", "protocol": "vless",
+      "settings": {"vnext": [{"address": "edge-a.example.test", "port": 443, "users": [{"id": "00000000-0000-4000-8000-000000000001", "encryption": "none"}]}]},
+      "streamSettings": {
+        "network": "xhttp", "security": "reality",
+        "realitySettings": {"fingerprint": "chrome", "serverName": "origin.example.test", "password": "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "shortId": "1234", "spiderX": "/sample"},
+        "xhttpSettings": {"path": "/transport", "mode": "packet-up", "extra": {"xmux": {"maxConcurrency": "4-8", "hMaxRequestTimes": "20-40"}}},
+        "finalmask": {"tcp": [{"type": "fragment", "settings": {"packets": "tlshello", "lengths": ["10-20"], "delays": ["0"], "maxSplit": "3-6"}}]}
+      }
+    },
+    {"tag": "edge-b", "protocol": "socks", "settings": {"servers": [{"address": "edge-b.example.test", "port": 1080}]}},
+    {"tag": "backup", "protocol": "socks", "settings": {"servers": [{"address": "backup.example.test", "port": 1080}]}},
+    {"tag": "direct", "protocol": "freedom"},
+    {"tag": "blocked", "protocol": "blackhole"}
+  ],
+  "burstObservatory": {
+    "subjectSelector": ["edge-"],
+    "pingConfig": {"destination": "https://probe.example.test/ready", "interval": "1m", "sampling": 2, "timeout": "4s"}
+  },
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      {"type": "field", "domain": ["geosite:category-ads-all"], "outboundTag": "blocked"},
+      {"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"},
+      {"type": "field", "inboundTag": ["local-socks", "local-http"], "balancerTag": "pool"}
+    ],
+    "balancers": [{"tag": "pool", "selector": ["edge-"], "fallbackTag": "backup", "strategy": {"type": "leastLoad", "settings": {"expected": 1}}}]
+  }
+}

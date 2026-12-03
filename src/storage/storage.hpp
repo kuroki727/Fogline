@@ -11,6 +11,8 @@ struct Settings {
     QString probe = QStringLiteral("https://example.com/");
     QString theme = QStringLiteral("Roadside Night");
     bool animations = true;
+    QString xrayBinary;
+    QString coreChoice = QStringLiteral("auto");
 };
 
 struct Store {

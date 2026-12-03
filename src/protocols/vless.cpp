@@ -1,4 +1,6 @@
 #include "protocols/vless.hpp"
+#include "core/xray_config.hpp"
+#include <QJsonDocument>
 
 #include <QHostAddress>
 #include <QJsonArray>
@@ -39,6 +41,74 @@ std::expected<Profile, QString> parseVless(const QString &input)
     const auto server = QHostAddress(host).isNull() ? QString::fromLatin1(QUrl::toAce(host)) : host;
     if (server.isEmpty() || host.contains('%'))
         return std::unexpected(QStringLiteral("Invalid server hostname or IP address."));
+    if (params.value("type") == "xhttp" || params.value("type") == "splithttp") {
+        value("type");
+        const auto mode = value("mode");
+        if (!QStringList{"", "auto", "packet-up", "stream-up", "stream-one"}.contains(mode))
+            return std::unexpected(QStringLiteral("Unsupported XHTTP mode."));
+        const auto path = value("path", "/");
+        const auto authority = value("host");
+        if (!path.startsWith('/') || path.contains(QRegularExpression("[\\r\\n]"))
+            || authority.contains(QRegularExpression("[\\s\\x00-\\x1f]")))
+            return std::unexpected(QStringLiteral("Invalid XHTTP path or host."));
+        QJsonObject xhttp{{"path", path}};
+        if (!mode.isEmpty())
+            xhttp.insert("mode", mode);
+        if (!authority.isEmpty())
+            xhttp.insert("host", authority);
+        QJsonObject stream{{"network", "xhttp"}};
+        for (const auto &field : {QStringLiteral("extra"), QStringLiteral("fm")}) {
+            if (!params.contains(field))
+                continue;
+            const auto json = QJsonDocument::fromJson(value(field).toUtf8());
+            if (!json.isObject())
+                return std::unexpected(QStringLiteral("XHTTP extra and fm must contain JSON objects."));
+            if (field == "extra")
+                xhttp.insert(field, json.object());
+            else
+                stream.insert("finalmask", json.object());
+        }
+        stream.insert("xhttpSettings", xhttp);
+        const auto security = value("security", "none");
+        stream.insert("security", security);
+        if (security == "reality") {
+            const auto key = value("pbk");
+            const auto sid = value("sid");
+            const auto sni = value("sni");
+            if (!QRegularExpression("^[A-Za-z0-9_-]{43}$").match(key).hasMatch()
+                || !QRegularExpression("^(?:[0-9a-fA-F]{2}){0,8}$").match(sid).hasMatch()
+                || QUrl::toAce(sni).isEmpty())
+                return std::unexpected(QStringLiteral("Reality requires valid pbk, sni and optional hexadecimal sid."));
+            QJsonObject reality{{"publicKey", key}, {"shortId", sid}, {"serverName", sni},
+                                {"fingerprint", value("fp", "chrome")}, {"spiderX", value("spx", "/")}};
+            if (params.contains("pqv"))
+                reality.insert("mldsa65Verify", value("pqv"));
+            stream.insert("realitySettings", reality);
+        } else if (security == "tls") {
+            QJsonObject tls;
+            if (params.contains("sni"))
+                tls.insert("serverName", value("sni"));
+            if (params.contains("fp"))
+                tls.insert("fingerprint", value("fp"));
+            if (params.contains("alpn"))
+                tls.insert("alpn", QJsonArray::fromStringList(value("alpn").split(',')));
+            stream.insert("tlsSettings", tls);
+        } else if (security != "none") {
+            return std::unexpected(QStringLiteral("XHTTP security must be none, tls or reality."));
+        }
+        const auto encryption = value("encryption", "none");
+        if (!value("flow").isEmpty())
+            return std::unexpected(QStringLiteral("XHTTP VLESS links with flow are unsupported."));
+        if (!params.isEmpty())
+            return std::unexpected(QStringLiteral("Unsupported or misplaced XHTTP link parameter."));
+        const QJsonObject user{{"id", url.userName().toLower()}, {"encryption", encryption}};
+        const QJsonObject remote{{"address", server}, {"port", url.port()}, {"users", QJsonArray{user}}};
+        const QJsonObject settings{{"vnext", QJsonArray{remote}}};
+        const QJsonObject outbound{{"protocol", "vless"}, {"settings", settings}, {"streamSettings", stream}};
+        const auto name = url.fragment(QUrl::FullyDecoded);
+        return parseXray(QJsonObject{{"remarks", name.isEmpty() ? host : name},
+                                     {"outbounds", QJsonArray{outbound}}});
+    }
     QJsonObject outbound{{"type", "vless"}, {"server", server}, {"server_port", url.port()},
                          {"uuid", url.userName().toLower()}};
     if (value("encryption", "none") != "none")

@@ -1,7 +1,11 @@
 #pragma once
 
 #include "appearance/theme.hpp"
-#include "network/core_manager.hpp"
+#include "network/network_core.hpp"
+#include "storage/storage.hpp"
+#include <memory>
+#include <QElapsedTimer>
+#include <QTimer>
 #include "subscriptions/manager.hpp"
 #include <QVariantList>
 
@@ -12,6 +16,9 @@ class Controller : public QObject {
     QML_UNCREATABLE("Managed by Fogline")
     Q_PROPERTY(QString appName READ appName CONSTANT FINAL)
     Q_PROPERTY(QString version READ version CONSTANT FINAL)
+    Q_PROPERTY(QString activeCore READ activeCore NOTIFY connectionChanged FINAL)
+    Q_PROPERTY(QString proxyEndpoints READ proxyEndpoints NOTIFY connectionChanged FINAL)
+    Q_PROPERTY(QVariantList cores READ cores NOTIFY coresChanged FINAL)
     Q_PROPERTY(QString status READ status NOTIFY connectionChanged FINAL)
     Q_PROPERTY(bool active READ active NOTIFY connectionChanged FINAL)
     Q_PROPERTY(bool connected READ connected NOTIFY connectionChanged FINAL)
@@ -21,6 +28,7 @@ class Controller : public QObject {
     Q_PROPERTY(QVariantList subscriptions READ subscriptions NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QString selected READ selected NOTIFY profilesChanged FINAL)
+    Q_PROPERTY(QString selectedCore READ selectedCore NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY profilesChanged FINAL)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged FINAL)
     Q_PROPERTY(QVariantList logs READ logs NOTIFY logsChanged FINAL)
@@ -28,18 +36,24 @@ class Controller : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)
 public:
     explicit Controller(ThemeManager &theme, QObject *parent = nullptr);
+    Controller(ThemeManager &theme, std::unique_ptr<NetworkCore> core, QObject *parent);
     QString appName() const;
     QString version() const;
     QString status() const;
+    QString activeCore() const;
+    QString proxyEndpoints() const;
+    QVariantList cores() const { return cores_; }
+    Q_INVOKABLE void checkCores(const QString &singBoxPath, const QString &xrayPath);
     bool active() const;
-    bool connected() const { return core_.state() == CoreManager::State::Connected; }
-    bool stopping() const { return core_.state() == CoreManager::State::Disconnecting; }
-    int latency() const { return core_.latency(); }
+    bool connected() const { return core_->state() == NetworkCore::State::Connected; }
+    bool stopping() const { return core_->state() == NetworkCore::State::Disconnecting; }
+    int latency() const { return core_->latency(); }
     QString elapsed() const;
     QVariantList profiles() const;
     QVariantList subscriptions() const;
     QString selected() const { return store_.selected; }
     QString selectedName() const;
+    QString selectedCore() const;
     QVariantMap settings() const;
     QVariantList logs() const { return logs_; }
     QString error() const { return error_; }
@@ -59,7 +73,7 @@ public:
     Q_INVOKABLE void select(const QString &id);
     Q_INVOKABLE void remove(const QString &id);
     Q_INVOKABLE void save(const QString &path, const QString &bind, int port, const QString &probe,
-                          const QString &theme, bool animations);
+                          const QString &theme, bool animations, const QString &xrayPath, const QString &coreChoice);
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void clearLogs();
     Q_INVOKABLE void requestQuit();
@@ -69,6 +83,7 @@ signals:
     void elapsedChanged();
     void profilesChanged();
     void settingsChanged();
+    void coresChanged();
     void logsChanged();
     void errorChanged();
     void busyChanged();
@@ -85,7 +100,7 @@ private:
     void setError(const QString &message);
     void log(const QString &level, const QString &message);
     ThemeManager &theme_;
-    CoreManager core_;
+    std::unique_ptr<NetworkCore> core_;
     SubscriptionManager subscriptions_;
     QTimer autoUpdate_;
     QStringList refreshQueue_;
@@ -94,6 +109,8 @@ private:
     QTimer clock_;
     QElapsedTimer connectedFor_;
     QVariantList logs_;
+    QVariantList cores_;
+    bool checkingCores_ = false;
     QString error_;
     bool busy_ = true;
     bool storageAvailable_ = false;

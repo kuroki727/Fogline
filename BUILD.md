@@ -2,7 +2,7 @@
 
 Требуются Linux, компилятор и стандартная библиотека с C++23 и `std::expected`, CMake 3.21+, Ninja, Qt 6.5+ с Core, Gui, Qml, Quick, Quick Controls 2, Network и Concurrent. Для тестов нужен Qt Test. Для Wayland или X11 нужен соответствующий платформенный плагин Qt.
 
-Опциональная пара `pkg-config` и `libsecret-1` включает поддержку Secret Service при сборке. Для соединения нужны поддерживаемый sing-box 1.x начиная с 1.12, CA-сертификаты и VLESS-сервер. Проверка при запуске уточняет поддержку конфигурации конкретной сборкой.
+Опциональная пара `pkg-config` и `libsecret-1` включает поддержку Secret Service при сборке. Для соединения нужны sing-box 1.x начиная с 1.12 или Xray-core, подходящий профиль, CA-сертификаты и доступ к сети. Проверка при запуске использует штатный валидатор ядра.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -50,3 +50,35 @@ QT_QPA_PLATFORM=wayland ./build/fogline
 ## Stage B — подписки и протоколы
 
 Проверки `subscription_tests` работают с локальными данными и проверяют сгенерированный JSON командой `sing-box check`. Песочница блокирует TCP, netlink и доступ команды Git к GitHub. Разбор подписок, обновление записей и генерация JSON тестируются независимо. Для проверки реальной загрузки откройте Subscriptions в пользовательской сессии, добавьте тестовый HTTP(S) URL и проверьте, что при ошибке остаётся предыдущий список. Для сквозного Proxy-теста используйте отдельно `ctest --test-dir build -R core_manager_tests -V`.
+
+
+## Stage C
+
+На Arch Linux протестированы sing-box 1.14.6 и Xray 26.10.31 (`a4a3dff`). Xray был доступен как `/opt/happ/bin/core/xray` в установленном Happ. Если локального Xray нет, используйте проверенный пользовательский пакет или архив Linux нужной архитектуры из официальных релизов. Сверьте опубликованную контрольную сумму и распакуйте в пользовательский каталог, затем задайте абсолютный путь в Settings. Для GeoIP и Geosite нужны штатные `geoip.dat` и `geosite.dat`; Fogline передаёт каталог бинарника, если оба файла расположены рядом. [Релизы Xray-core](https://github.com/XTLS/Xray-core/releases)
+
+Синтетический Xray fixture проверяет принятие XHTTP packet-up, XMUX, Reality, FinalMask с фрагментацией ClientHello, BurstObservatory, leastLoad, fallback, DoH, GeoIP и Geosite командой `xray run -test`. Тесты с заведомо неверным типом поля проверяют, что Xray читает блоки XHTTP, Reality, FinalMask и BurstObservatory. Проверка конфигурации подтверждает разбор и сборку; для проверки передачи трафика нужен отдельный сетевой прогон.
+
+В обычном терминале пользователя с доступом к loopback TCP и netlink выполните:
+
+```sh
+export FOGLINE_TEST_XRAY=/opt/happ/bin/core/xray
+ctest --test-dir build -V
+cmake --build build --target fogline_qmllint
+./build/fogline
+```
+
+Используйте фактический путь для `FOGLINE_TEST_XRAY`; без переменной тест ищет `xray` в PATH. В выводе `ctest -V` проверьте, что `downloadsLoopbackSubscription`, `loopbackTrafficStopAndReconnect`, `loopbackConflict` и `loopbackTrafficAndStop` завершились без `SKIP`. Для сквозного теста провайдера импортируйте собственный профиль локально, подключитесь и проверьте HTTPS через адреса из Overview. Команды для стандартных адресов профиля без входов:
+
+```sh
+curl --proxy socks5h://127.0.0.1:2080 --head https://example.com/
+curl --proxy http://127.0.0.1:2081 --head https://example.com/
+```
+
+В песочнице Release, четыре набора CTest и `fogline_qmllint` завершились успешно. Qt Test сообщил 49 успешных проверок и четыре сетевых пропуска, перечисленных выше. Offscreen-проверка пяти страниц при ширинах 620 и 1000 px прошла без QML-предупреждений. В ней проверены импорт Xray из буфера, обнаружение ядер, избранное и операции с подпиской.
+
+| Измерение | Stage B `e936564` | Stage C |
+| --- | ---: | ---: |
+| RSS GUI в простое, медиана пяти запусков | 72,66 МиБ | 72,89 МиБ |
+| Первый кадр, программный offscreen, медиана пяти запусков | 179 мс | 141 мс |
+
+RSS GUI измерен через `/proc` через одну секунду после запуска. Для первого кадра обе Release-сборки измерены одним Qt-стендом по сигналу `frameSwapped`. Разница времени относится к данной серии запусков. Xray 26.10.31 с прямым outbound и без слушателей занимал 40,11 МиБ RSS. Потребление ядер при проксировании трафика не измерено: Xray не смог открыть TCP-слушатель, а sing-box завершился при создании netlink-сокета.

@@ -1,5 +1,6 @@
 #include "subscriptions/subscription.hpp"
 #include "protocols/parser.hpp"
+#include "core/xray_config.hpp"
 
 #include <algorithm>
 #include <QSet>
@@ -15,7 +16,34 @@ namespace {
 std::expected<QList<Profile>, QString> parseJson(const QByteArray &data)
 {
     using namespace Qt::StringLiterals;
-    const auto outbounds = QJsonDocument::fromJson(data).object().value("outbounds").toArray();
+    QJsonParseError error;
+    const auto document = QJsonDocument::fromJson(data, &error);
+    if (error.error != QJsonParseError::NoError)
+        return std::unexpected(u"Invalid JSON at byte %1."_s.arg(error.offset));
+    const auto entries = document.isArray() ? document.array() : QJsonArray{document.object()};
+    if (entries.isEmpty() || entries.size() > 2000)
+        return std::unexpected(u"Expected between 1 and 2000 JSON configurations."_s);
+    QList<Profile> xray;
+    bool nativeSingBox = false;
+    for (const auto &entry : entries) {
+        const auto object = entry.toObject();
+        const auto outbounds = object.value("outbounds").toArray();
+        if (outbounds.isEmpty())
+            return std::unexpected(u"Every JSON configuration needs a nonempty outbounds array."_s);
+        if (outbounds.first().toObject().contains("type") && !outbounds.first().toObject().contains("protocol")) {
+            nativeSingBox = true;
+            continue;
+        }
+        auto profile = parseXray(object);
+        if (!profile)
+            return std::unexpected(profile.error());
+        xray.append(std::move(*profile));
+    }
+    if (!nativeSingBox)
+        return xray;
+    if (document.isArray())
+        return std::unexpected(u"JSON arrays must contain full Xray configurations."_s);
+    const auto outbounds = document.object().value("outbounds").toArray();
     QList<Profile> profiles;
     QSet<QByteArray> seen;
     for (const auto &entry : outbounds) {
@@ -108,7 +136,7 @@ std::expected<QList<Profile>, QString> parseSubscription(const QByteArray &body)
     auto data = body.trimmed();
     if (data.startsWith("\xef\xbb\xbf"))
         data.remove(0, 3);
-    if (!data.contains("://") && !data.startsWith('{')) {
+    if (!data.contains("://") && !data.startsWith('{') && !data.startsWith('[')) {
         QByteArray encoded;
         encoded.reserve(data.size());
         for (const char ch : data) {
@@ -125,7 +153,7 @@ std::expected<QList<Profile>, QString> parseSubscription(const QByteArray &body)
     }
     if (data.startsWith("\xef\xbb\xbf"))
         data.remove(0, 3);
-    if (data.trimmed().startsWith('{'))
+    if (data.trimmed().startsWith('{') || data.trimmed().startsWith('['))
         return parseJson(data);
     QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
     const QString decoded = decoder(data);

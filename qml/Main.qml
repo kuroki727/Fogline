@@ -40,6 +40,7 @@ ApplicationWindow {
     }
 
     component Copy : Text {
+        textFormat: Text.PlainText
         color: win.colors.text
         font.family: win.theme.font
         font.pixelSize: 13
@@ -581,10 +582,8 @@ ApplicationWindow {
                 RowLayout {
                     spacing: 12
                     Metric {
-                        label: qsTr("Proxy endpoint")
-                        value: (win.backend.settings.bind.includes(":")
-                            ? "[" + win.backend.settings.bind + "]" : win.backend.settings.bind)
-                            + ":" + win.backend.settings.port
+                        label: qsTr("Network core")
+                        value: win.backend.activeCore || "—"
                     }
                     Metric {
                         label: qsTr("HTTPS check")
@@ -594,6 +593,12 @@ ApplicationWindow {
                         label: qsTr("Session time")
                         value: win.backend.elapsed
                     }
+                }
+                Copy {
+                    Layout.fillWidth: true
+                    visible: win.backend.proxyEndpoints.length > 0
+                    text: win.backend.proxyEndpoints
+                    font.bold: true
                 }
                 Copy {
                     Layout.topMargin: 5
@@ -614,7 +619,7 @@ ApplicationWindow {
             readonly property var results: {
                 const query = search.text.trim().toLowerCase()
                 return win.backend.profiles.filter(item =>
-                    (item.name + " " + item.server + " " + item.protocol + " " + item.group).toLowerCase().includes(query)
+                    (item.name + " " + item.server + " " + item.protocol + " " + item.core + " " + item.transport + " " + item.group).toLowerCase().includes(query)
                     && (groups.currentIndex === 0 || item.subscription === groups.currentValue)
                     && (!favoritesOnly.checked || item.favorite))
                     .sort((a, b) => a.name.localeCompare(b.name))
@@ -674,8 +679,10 @@ ApplicationWindow {
                             }
                             Copy {
                                 Layout.fillWidth: true
-                                text: server.modelData.protocol + "  ·  " + (server.modelData.group || qsTr("Manual"))
-                                      + "  ·  " + server.modelData.server + ":" + server.modelData.port
+                                text: server.modelData.core + "  ·  " + server.modelData.protocol + "  ·  " + server.modelData.transport
+                                      + (server.modelData.outboundCount > 1 ? "  ·  " + qsTr("%1 outbounds").arg(server.modelData.outboundCount) : "")
+                                      + (server.modelData.server ? "  ·  " + server.modelData.server + ":" + server.modelData.port : "")
+                                      + "  ·  " + (server.modelData.group || qsTr("Manual"))
                                 color: win.colors.textSecondary
                                 wrapMode: Text.NoWrap
                                 elide: Text.ElideRight
@@ -912,13 +919,53 @@ ApplicationWindow {
                 width: settingsView.availableWidth
                 spacing: 9
                 enabled: !win.backend.busy && !win.backend.active
-                Copy { text: qsTr("Network"); font.bold: true; font.pixelSize: 18 }
+                Copy { text: qsTr("Network Cores"); font.bold: true; font.pixelSize: 18 }
                 Copy { text: qsTr("sing-box executable") }
                 Input {
                     id: executable
                     Layout.fillWidth: true
                     text: win.backend.settings.path
                     placeholderText: qsTr("Search PATH")
+                }
+                Copy { text: qsTr("Xray-core executable") }
+                Input {
+                    id: xrayExecutable
+                    Layout.fillWidth: true
+                    text: win.backend.settings.xrayPath
+                    placeholderText: qsTr("Search PATH")
+                }
+                Choice {
+                    id: coreChoice
+                    model: [qsTr("Automatic"), "sing-box", "Xray-core"]
+                    readonly property var keys: ["auto", "sing-box", "xray"]
+                    readonly property bool compatible: currentIndex === 0 || !win.backend.selectedCore
+                                                       || keys[currentIndex] === win.backend.selectedCore
+                    currentIndex: keys.indexOf(win.backend.settings.coreChoice)
+                }
+                Copy {
+                    Layout.fillWidth: true
+                    visible: !coreChoice.compatible
+                    text: qsTr("The current profile requires a different core.")
+                    color: win.colors.error
+                }
+                Button {
+                    text: qsTr("Check cores")
+                    onClicked: win.backend.checkCores(executable.text, xrayExecutable.text)
+                }
+                Repeater {
+                    model: win.backend.cores
+                    delegate: Copy {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData.name + (modelData.version ? " " + modelData.version : "")
+                              + (modelData.path ? "  ·  " + modelData.path : "")
+                              + (modelData.error ? "  ·  " + modelData.error : "")
+                    }
+                }
+                Copy {
+                    Layout.fillWidth: true
+                    text: qsTr("Xray uses the profile's local listeners when provided. Otherwise SOCKS5 uses the base port and HTTP uses the next port.")
+                    color: win.colors.textMuted
                 }
                 RowLayout {
                     ColumnLayout {
@@ -955,9 +1002,10 @@ ApplicationWindow {
                 Button {
                     primary: true
                     text: qsTr("Save settings")
-                    enabled: port.acceptableInput
+                    enabled: port.acceptableInput && coreChoice.compatible
                     onClicked: win.backend.save(executable.text, listen.text, Number(port.text),
-                                               endpoint.text, themes.currentText, motion.checked)
+                                               endpoint.text, themes.currentText, motion.checked,
+                                               xrayExecutable.text, coreChoice.keys[coreChoice.currentIndex])
                 }
             }
         }

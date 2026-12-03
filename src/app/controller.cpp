@@ -1,5 +1,5 @@
 #include "app/controller.hpp"
-#include "protocols/parser.hpp"
+#include "network/core_manager.hpp"
 #include <QDateTime>
 #include <QFileInfo>
 #include <algorithm>
@@ -12,13 +12,21 @@
 #include <QtConcurrent>
 
 namespace fogline {
-Controller::Controller(ThemeManager &theme, QObject *parent) : QObject(parent), theme_(theme)
+Controller::Controller(ThemeManager &theme, QObject *parent)
+    : Controller(theme, std::make_unique<CoreManager>(), parent)
 {
-    connect(&core_, &CoreManager::log, this, &Controller::log);
-    connect(&core_, &CoreManager::changed, this, [this] {
+}
+
+Controller::Controller(ThemeManager &theme, std::unique_ptr<NetworkCore> core, QObject *parent)
+    : QObject(parent), theme_(theme), core_(std::move(core))
+{
+    connect(core_.get(), &NetworkCore::log, this, &Controller::log);
+    connect(core_.get(), &NetworkCore::changed, this, [this] {
         if (connected()) {
-            connectedFor_.start();
-            clock_.start();
+            if (!connectedFor_.isValid()) {
+                connectedFor_.start();
+                clock_.start();
+            }
         } else {
             clock_.stop();
             connectedFor_.invalidate();
@@ -67,8 +75,8 @@ QString Controller::version() const { return QStringLiteral(FOGLINE_VERSION); }
 
 QString Controller::status() const
 {
-    using enum CoreManager::State;
-    switch (core_.state()) {
+    using enum NetworkCore::State;
+    switch (core_->state()) {
     case Disconnected: return tr("Disconnected");
     case Connecting: return tr("Connecting");
     case Connected: return tr("Connected");
@@ -81,7 +89,7 @@ QString Controller::status() const
 
 bool Controller::active() const
 {
-    return core_.state() != CoreManager::State::Disconnected && core_.state() != CoreManager::State::Error;
+    return core_->state() != NetworkCore::State::Disconnected && core_->state() != NetworkCore::State::Error;
 }
 
 QString Controller::elapsed() const
@@ -91,6 +99,55 @@ QString Controller::elapsed() const
     const auto seconds = connectedFor_.elapsed() / 1000;
     return QStringLiteral("%1:%2:%3").arg(seconds / 3600, 2, 10, QLatin1Char('0'))
         .arg(seconds / 60 % 60, 2, 10, QLatin1Char('0')).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+}
+
+QString Controller::activeCore() const
+{
+    if (core_->state() == NetworkCore::State::Disconnected)
+        return {};
+    const auto name = core_->coreName();
+    return core_->version().isEmpty() ? name : name + " " + core_->version();
+}
+
+QString Controller::proxyEndpoints() const
+{
+    QStringList result;
+    for (const auto &endpoint : core_->endpoints()) {
+        auto host = endpoint.address.toString();
+        if (endpoint.address.protocol() == QAbstractSocket::IPv6Protocol)
+            host = "[" + host + "]";
+        result.append(QStringLiteral("%1 %2:%3")
+            .arg(endpoint.protocol == ProxyProtocol::Socks5 ? "SOCKS5" : "HTTP", host).arg(endpoint.port));
+    }
+    return result.join("\n");
+}
+
+void Controller::checkCores(const QString &singBoxPath, const QString &xrayPath)
+{
+    if (checkingCores_ || active())
+        return;
+    checkingCores_ = true;
+    cores_ = {QVariantMap{{"name", tr("Checking executables…")}}};
+    emit coresChanged();
+    auto *watcher = new QFutureWatcher<QVariantList>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+        cores_ = watcher->result();
+        watcher->deleteLater();
+        checkingCores_ = false;
+        emit coresChanged();
+    });
+    watcher->setFuture(QtConcurrent::run([singBoxPath, xrayPath] {
+        Settings settings;
+        settings.binary = singBoxPath.trimmed();
+        settings.xrayBinary = xrayPath.trimmed();
+        QVariantList result;
+        for (const auto kind : {CoreKind::SingBox, CoreKind::Xray}) {
+            const auto checked = inspectInstallation(kind, settings);
+            result.append(QVariantMap{{"name", driverFor(kind).capabilities().name},
+                                      {"path", checked.path}, {"version", checked.version}, {"error", checked.error}});
+        }
+        return result;
+    }));
 }
 
 QVariantList Controller::profiles() const
@@ -106,6 +163,32 @@ QVariantList Controller::profiles() const
         const auto profile = item.value("outbound").toObject();
         const auto type = profile.value("type").toString();
         QString protocol = type.toUpper();
+        const auto kind = coreFor({{}, profile});
+        QString transport = profile.value("transport").toObject().value("type").toString("TCP");
+        QString server = profile.value("server").toString();
+        int port = profile.value("server_port").toInt();
+        qsizetype count = 1;
+        if (kind == CoreKind::Xray) {
+            const auto outbounds = profile.value("outbounds").toArray();
+            count = outbounds.size();
+            QStringList protocols;
+            QStringList transports;
+            bool reality = false;
+            for (const auto &entry : outbounds) {
+                const auto outbound = entry.toObject();
+                protocols.append(outbound.value("protocol").toString().toUpper());
+                const auto stream = outbound.value("streamSettings").toObject();
+                if (stream.contains("network"))
+                    transports.append(stream.value("network").toString().toUpper());
+                reality |= stream.value("security") == QStringLiteral("reality");
+            }
+            protocols.removeDuplicates();
+            transports.removeDuplicates();
+            protocol = protocols.join(", ");
+            if (reality)
+                protocol += " / Reality";
+            transport = transports.isEmpty() ? QStringLiteral("TCP") : transports.join(", ");
+        }
         if (type == "vless" && profile.value("tls").toObject().contains("reality"))
             protocol = "VLESS / Reality";
         if (type == "socks")
@@ -113,8 +196,9 @@ QVariantList Controller::profiles() const
         result.append(QVariantMap{{"favorite", item.value("favorite").toBool()},
                                   {"subscription", item.value("subscription").toString()},
                                   {"group", groups.value(item.value("subscription").toString())}, {"id", item.value("id").toString()}, {"name", item.value("name").toString()},
-                                  {"server", profile.value("server").toString()},
-                                  {"port", profile.value("server_port").toInt()},
+                                  {"server", server}, {"port", port},
+                                  {"core", core_->capabilities(kind).name},
+                                  {"transport", transport}, {"outboundCount", count},
                                   {"protocol", protocol}});
     }
     return result;
@@ -132,10 +216,18 @@ QJsonObject Controller::selectedProfile() const
 
 QString Controller::selectedName() const { return selectedProfile().value("name").toString(); }
 
+QString Controller::selectedCore() const
+{
+    const auto profile = selectedProfile();
+    if (profile.isEmpty())
+        return {};
+    return driverFor(coreFor({{}, profile.value("outbound").toObject()})).executable();
+}
+
 QVariantMap Controller::settings() const
 {
     const auto &s = store_.settings;
-    return {{"path", s.binary}, {"bind", s.bind}, {"port", s.port}, {"probe", s.probe},
+    return {{"path", s.binary}, {"xrayPath", s.xrayBinary}, {"coreChoice", s.coreChoice}, {"bind", s.bind}, {"port", s.port}, {"probe", s.probe},
             {"theme", s.theme}, {"animations", s.animations}, {"keyring", store_.keyring}};
 }
 
@@ -144,14 +236,14 @@ void Controller::toggle()
     if (quitting_)
         return;
     if (active()) {
-        core_.stop();
+        core_->stop();
         return;
     }
     const auto profile = selectedProfile();
     if (busy_ || profile.isEmpty())
         return;
     setError({});
-    core_.start({profile.value("name").toString(), profile.value("outbound").toObject()}, store_.settings);
+    core_->start({profile.value("name").toString(), profile.value("outbound").toObject()}, store_.settings);
 }
 
 QString Controller::importManual(const QString &scheme, const QString &host, int port,
@@ -173,9 +265,17 @@ QString Controller::importLink(const QString &link)
 {
     if (busy_ || active() || quitting_ || !storageAvailable_)
         return tr("Profile storage is unavailable or the proxy is active.");
-    const auto profile = parseProfile(link);
-    if (!profile)
-        return profile.error();
+    if (link.size() > maxSubscriptionBytes)
+        return tr("Import exceeds 2 MiB.");
+    auto imported = parseSubscription(link.toUtf8());
+    if (!imported)
+        return imported.error();
+    if (imported->size() != 1) {
+        setBusy(true);
+        importProfiles({std::move(*imported), {}, {}});
+        return {};
+    }
+    const auto *profile = &imported->first();
     if (store_.profiles.size() >= 2000)
         return tr("The profile limit is 2000.");
     for (const auto &item : store_.profiles) {
@@ -309,6 +409,10 @@ void Controller::importList(const QString &text)
 {
     if (!canEdit())
         return;
+    if (text.size() > maxSubscriptionBytes) {
+        setError(tr("Import exceeds 2 MiB."));
+        return;
+    }
     setBusy(true);
     auto *watcher = new QFutureWatcher<SubscriptionResult>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
@@ -474,7 +578,7 @@ void Controller::applyDownload(const SubscriptionResult &result)
 }
 
 void Controller::save(const QString &path, const QString &bind, int port, const QString &probe,
-                      const QString &theme, bool animations)
+                      const QString &theme, bool animations, const QString &xrayPath, const QString &coreChoice)
 {
     if (busy_ || active() || quitting_ || !storageAvailable_)
         return;
@@ -483,11 +587,13 @@ void Controller::save(const QString &path, const QString &bind, int port, const 
         || (!path.trimmed().isEmpty() && !path.trimmed().startsWith('/'))
         || !endpoint.isValid() || endpoint.scheme() != "https" || endpoint.host().isEmpty()
         || !endpoint.userInfo().isEmpty() || endpoint.hasQuery() || endpoint.hasFragment()
+        || (!xrayPath.trimmed().isEmpty() && !xrayPath.trimmed().startsWith('/'))
+        || !QStringList{"auto", "sing-box", "xray"}.contains(coreChoice)
         || !theme_.names().contains(theme)) {
         setError(tr("Check the loopback address, proxy port, executable path and HTTPS readiness URL."));
         return;
     }
-    const Settings settings{path.trimmed(), bind.trimmed(), port, probe.trimmed(), theme, animations};
+    const Settings settings{path.trimmed(), bind.trimmed(), port, probe.trimmed(), theme, animations, xrayPath.trimmed(), coreChoice};
     setError({});
     setBusy(true);
     auto *watcher = new QFutureWatcher<QString>(this);
@@ -546,7 +652,7 @@ void Controller::requestQuit()
 {
     quitting_ = true;
     if (active())
-        core_.stop();
+        core_->stop();
     if (!busy_ && !active())
         QCoreApplication::quit();
 }
